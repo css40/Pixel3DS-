@@ -1,0 +1,13 @@
+# Java build output
+/bin/
+/out/
+/build/
+/target/
+*.class
+
+# Generated source list
+/fuentes.txt
+
+# Operating system files
+.DS_Store
+Thumbs.db
