@@ -12,6 +12,9 @@ import java.awt.geom.Path2D;
 
 import javax.swing.Icon;
 
+import java.util.List;
+
+import pixel3ds.model.CustomShape;
 import pixel3ds.model.ShapeType;
 
 /** Iconos vectoriales pequeños (dibujados con Java2D) de cada figura de la paleta. */
@@ -29,6 +32,46 @@ public final class ShapeIcons {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g.translate(x, y);
                 draw(g, type, base);
+                g.dispose();
+            }
+            @Override public int getIconWidth() { return SIZE; }
+            @Override public int getIconHeight() { return SIZE; }
+        };
+    }
+
+    /** Icono de una figura propia: su contorno visto en perspectiva, con el lado en sombra. */
+    public static Icon ofProfile(CustomShape shape) {
+        Color base = shape.getColor();
+        List<double[]> pts = shape.getPoints();
+        double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+        for (double[] p : pts) {
+            minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+            minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+        }
+        double ext = Math.max(Math.max(maxX - minX, maxY - minY), 1e-6);
+        double k = 18 / ext, cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        Path2D.Double top = new Path2D.Double();
+        for (int i = 0; i < pts.size(); i++) {
+            double x = 11 + (pts.get(i)[0] - cx) * k, y = 8.5 + (pts.get(i)[1] - cy) * k * 0.5;
+            if (i == 0) top.moveTo(x, y); else top.lineTo(x, y);
+        }
+        top.closePath();
+        return new Icon() {
+            @Override public void paintIcon(Component c, Graphics g0, int x, int y) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.translate(x, y);
+                g.setColor(dark(base));
+                g.fill(top);
+                g.translate(0, 5);
+                g.setColor(dark(base));
+                g.fill(top);
+                g.translate(0, -2.5);
+                g.setColor(base);
+                g.fill(top);
+                g.translate(0, -2.5);
+                g.setColor(light(base));
+                g.fill(top);
                 g.dispose();
             }
             @Override public int getIconWidth() { return SIZE; }

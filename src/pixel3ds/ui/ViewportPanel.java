@@ -41,6 +41,7 @@ public class ViewportPanel extends JPanel {
     private Point lastPoint, pressPoint;
     private Consumer<Shape3D> onSelect = s -> { };
 
+    private boolean selectable = true;       // false en vistas previas: el clic no selecciona
     private boolean highQuality = true;      // preferencia del usuario (suavizado al reposo)
     private boolean settled = true;          // true = ya pasó el movimiento, toca dibujar en calidad alta
     private double fastScale = 1.0;          // escala de render mientras hay movimiento
@@ -73,11 +74,15 @@ public class ViewportPanel extends JPanel {
             }
 
             @Override public void mouseReleased(MouseEvent e) {
-                if (pressPoint != null && pressPoint.distance(e.getPoint()) < 4)
+                if (selectable && pressPoint != null && pressPoint.distance(e.getPoint()) < 4)
                     select(renderer.pick(e.getX(), e.getY()));
             }
 
             @Override public void mouseWheelMoved(MouseWheelEvent e) {
+                if (e.isControlDown() && selected != null) {     // Ctrl + rueda: agrandar / achicar la figura
+                    scaleSelected(Math.pow(1.1, -e.getPreciseWheelRotation()));
+                    return;
+                }
                 camera.distance = Math.max(2.5, Math.min(40, camera.distance * Math.pow(1.1, e.getPreciseWheelRotation())));
                 touch();
             }
@@ -98,6 +103,21 @@ public class ViewportPanel extends JPanel {
         selected = s;
         onSelect.accept(s);
         repaint();
+    }
+
+    /** Agranda (k &gt; 1) o achica (k &lt; 1) la figura seleccionada y avisa para que el panel se actualice. */
+    public void scaleSelected(double k) {
+        if (selected == null) return;
+        selected.scaleBy(k);
+        onSelect.accept(selected);
+        touch();
+    }
+
+    public void setSelectable(boolean selectable) { this.selectable = selectable; }
+
+    public void setCameraDistance(double distance) {
+        camera.distance = distance;
+        touch();
     }
 
     public void resetCamera() {
@@ -157,7 +177,7 @@ public class ViewportPanel extends JPanel {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setFont(Theme.FONT_SMALL);
-        String text = "Arrastrar: orbitar   ·   Rueda: zoom   ·   Clic: seleccionar   ·   Supr: eliminar";
+        String text = "Arrastrar: orbitar   ·   Rueda: zoom   ·   Clic: seleccionar   ·   Ctrl+rueda o + / −: agrandar   ·   Supr: eliminar";
         FontMetrics fm = g.getFontMetrics();
         int tw = fm.stringWidth(text), padX = 14, bh = 26;
         int bw = tw + padX * 2, bx = (w - bw) / 2, by = h - bh - 14;

@@ -7,6 +7,7 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,12 +25,27 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JSlider;
+import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 
 import pixel3ds.model.Shape3D;
 
 /** Panel derecho: edita posición, rotación, escala y color de la figura seleccionada. */
-public class PropertiesPanel extends JPanel {
+public class PropertiesPanel extends JPanel implements Scrollable {
+
+    // Los tamaños usan una escala logarítmica: 0.05x a 20x con el mismo "paso" de arrastre en todo el rango
+    private static final double S_MIN = Shape3D.MIN_SCALE, S_MAX = Shape3D.MAX_SCALE;
+    private static final double S_RANGE = Math.log(S_MAX / S_MIN);
+    private static final int S_STEPS = 1000;
+
+    private static int toStep(double s) {
+        double c = Math.max(S_MIN, Math.min(S_MAX, s));
+        return (int) Math.round(Math.log(c / S_MIN) / S_RANGE * S_STEPS);
+    }
+
+    private static double fromStep(int v) { return S_MIN * Math.exp(v / (double) S_STEPS * S_RANGE); }
+
+    private static double mean(Shape3D s) { return Math.cbrt(s.sx * s.sy * s.sz); }
 
     private static final Color AXIS_X = new Color(0xE5484D), AXIS_Y = new Color(0x46A758), AXIS_Z = new Color(0x5B7CFF);
 
@@ -45,6 +61,9 @@ public class PropertiesPanel extends JPanel {
     private final ModernButton deleteButton = new ModernButton("Eliminar", ModernButton.Kind.DANGER);
     private final List<Runnable> syncers = new ArrayList<>();
     private final List<JComponent> controls = new ArrayList<>();
+    private int scaleFrom, scaleTo;                       // filas de "estirar por eje" dentro de syncers
+    private final JSlider sizeSlider = new JSlider(0, S_STEPS, S_STEPS / 2);
+    private final JLabel sizeValue = new JLabel("1.00", SwingConstants.RIGHT);
 
     /** @param onChange se llama en cada cambio de un slider; conviene que sea {@code viewport::touch}. */
     public PropertiesPanel(Runnable onChange, Runnable onDuplicate, Runnable onDelete) {
@@ -64,6 +83,10 @@ public class PropertiesPanel extends JPanel {
         add(subtitle);
         add(Box.createVerticalStrut(18));
 
+        section("TAMAÑO");
+        addSizeRow();
+
+        add(Box.createVerticalStrut(14));
         section("POSICIÓN");
         addRow("X", AXIS_X, -100, 100, s -> (int) Math.round(s.px * 10), (s, v) -> s.px = v / 10.0, v -> fmt(v / 10.0));
         addRow("Y", AXIS_Y, -100, 100, s -> (int) Math.round(s.py * 10), (s, v) -> s.py = v / 10.0, v -> fmt(v / 10.0));
@@ -76,10 +99,12 @@ public class PropertiesPanel extends JPanel {
         addRow("Z", AXIS_Z, -180, 180, s -> (int) Math.round(s.rz), (s, v) -> s.rz = v, v -> v + "°");
 
         add(Box.createVerticalStrut(14));
-        section("ESCALA");
-        addRow("X", AXIS_X, 5, 500, s -> (int) Math.round(s.sx * 100), (s, v) -> s.sx = v / 100.0, v -> fmt(v / 100.0));
-        addRow("Y", AXIS_Y, 5, 500, s -> (int) Math.round(s.sy * 100), (s, v) -> s.sy = v / 100.0, v -> fmt(v / 100.0));
-        addRow("Z", AXIS_Z, 5, 500, s -> (int) Math.round(s.sz * 100), (s, v) -> s.sz = v / 100.0, v -> fmt(v / 100.0));
+        section("ESTIRAR POR EJE");
+        scaleFrom = syncers.size();
+        addRow("X", AXIS_X, 0, S_STEPS, s -> toStep(s.sx), (s, v) -> s.sx = fromStep(v), v -> fmt(fromStep(v)));
+        addRow("Y", AXIS_Y, 0, S_STEPS, s -> toStep(s.sy), (s, v) -> s.sy = fromStep(v), v -> fmt(fromStep(v)));
+        addRow("Z", AXIS_Z, 0, S_STEPS, s -> toStep(s.sz), (s, v) -> s.sz = fromStep(v), v -> fmt(fromStep(v)));
+        scaleTo = syncers.size();
 
         add(Box.createVerticalStrut(14));
         section("APARIENCIA");
@@ -127,6 +152,86 @@ public class PropertiesPanel extends JPanel {
         setShape(null);
     }
 
+    /** Tamaño general: un solo control que agranda o achica la figura entera sin deformarla. */
+    private void addSizeRow() {
+        ModernButton minus = new ModernButton("−").arc(8);
+        ModernButton plus = new ModernButton("+").arc(8);
+        for (ModernButton b : new ModernButton[] { minus, plus }) {
+            b.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
+            b.setHorizontalAlignment(SwingConstants.CENTER);
+            b.setPreferredSize(new Dimension(30, 26));
+            b.setMaximumSize(new Dimension(30, 26));
+            b.setFont(Theme.FONT_BOLD.deriveFont(15f));
+            b.setToolTipText(b == plus ? "Agrandar (tecla +)" : "Achicar (tecla −)");
+            controls.add(b);
+        }
+        minus.addActionListener(e -> resize(1 / 1.25));
+        plus.addActionListener(e -> resize(1.25));
+
+        sizeSlider.setOpaque(false);
+        sizeSlider.setFocusable(false);
+        sizeSlider.setToolTipText("Agranda o achica la figura completa");
+        sizeValue.setFont(Theme.FONT_SMALL);
+        sizeValue.setForeground(Theme.TEXT);
+        sizeValue.setPreferredSize(new Dimension(48, 20));
+        sizeValue.setMaximumSize(new Dimension(48, 20));
+        sizeSlider.addChangeListener(e -> {
+            if (updating || shape == null) return;
+            double now = mean(shape);
+            if (now > 0) shape.scaleBy(fromStep(sizeSlider.getValue()) / now);
+            syncScaleRows();
+            sizeValue.setText(fmt(mean(shape)));
+            onChange.run();
+        });
+
+        JPanel row = new JPanel();
+        row.setOpaque(false);
+        row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+        row.setAlignmentX(LEFT_ALIGNMENT);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+        row.add(minus);
+        row.add(Box.createHorizontalStrut(6));
+        row.add(sizeSlider);
+        row.add(Box.createHorizontalStrut(6));
+        row.add(plus);
+        row.add(Box.createHorizontalStrut(6));
+        row.add(sizeValue);
+        add(row);
+        controls.add(sizeSlider);
+    }
+
+    /** Agranda o achica la figura seleccionada y refresca todos los controles. */
+    private void resize(double k) {
+        if (shape == null) return;
+        shape.scaleBy(k);
+        setShape(shape);
+        onChange.run();
+    }
+
+    /** Si se estiró un eje, el tamaño general cambia: lo mantiene al día sin disparar su propio evento. */
+    private void refreshSize() {
+        boolean was = updating;
+        updating = true;
+        sizeSlider.setValue(toStep(mean(shape)));
+        sizeValue.setText(fmt(mean(shape)));
+        updating = was;
+    }
+
+    /** Pone los tres sliders de "estirar por eje" al día sin tocar el de tamaño general (que se está arrastrando). */
+    private void syncScaleRows() {
+        boolean was = updating;
+        updating = true;
+        for (int i = scaleFrom; i < scaleTo; i++) syncers.get(i).run();
+        updating = was;
+    }
+
+    // Scrollable: el panel siempre se ajusta al ancho disponible (solo crece hacia abajo)
+    @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+    @Override public int getScrollableUnitIncrement(Rectangle r, int orientation, int direction) { return 16; }
+    @Override public int getScrollableBlockIncrement(Rectangle r, int orientation, int direction) { return 100; }
+    @Override public boolean getScrollableTracksViewportWidth() { return true; }
+    @Override public boolean getScrollableTracksViewportHeight() { return false; }
+
     private static String fmt(double v) {
         return String.format(Locale.US, "%.2f", v);
     }
@@ -162,6 +267,7 @@ public class PropertiesPanel extends JPanel {
             if (updating || shape == null) return;
             setter.accept(shape, slider.getValue());
             value.setText(format.apply(slider.getValue()));
+            refreshSize();
             onChange.run();
         });
 
@@ -193,11 +299,14 @@ public class PropertiesPanel extends JPanel {
             title.setText(s.getName());
             subtitle.setText("Figura seleccionada");
             syncers.forEach(Runnable::run);
+            sizeSlider.setValue(toStep(mean(s)));
+            sizeValue.setText(fmt(mean(s)));
             showColor(s.getColor());
             wireframe.setSelected(s.wireframe);
         } else {
             title.setText("Sin selección");
             subtitle.setText("Haz clic en una figura para editarla");
+            sizeValue.setText("1.00");
             colorButton.setIcon(null);
             colorButton.setText("Color");
             wireframe.setSelected(false);

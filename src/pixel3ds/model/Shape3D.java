@@ -43,6 +43,15 @@ public class Shape3D {
         return out;
     }
 
+    public static final double MIN_SCALE = 0.05, MAX_SCALE = 20;
+
+    /** Agranda (k &gt; 1) o achica (k &lt; 1) la figura en los tres ejes, dentro de los límites permitidos. */
+    public void scaleBy(double k) {
+        sx = Math.max(MIN_SCALE, Math.min(MAX_SCALE, sx * k));
+        sy = Math.max(MIN_SCALE, Math.min(MAX_SCALE, sy * k));
+        sz = Math.max(MIN_SCALE, Math.min(MAX_SCALE, sz * k));
+    }
+
     public Shape3D copy() {
         Shape3D c = new Shape3D(name, mesh, color);
         c.px = px; c.py = py; c.pz = pz;
